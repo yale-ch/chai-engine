@@ -23,6 +23,7 @@ import ujson as json
 
 from .core import Component, Result
 from .persistence.jsonl import _line_lock, add_run_records, run_records_file
+from .persistence.lux import lux_spec_problems
 from .persistence.parquet import ParquetRecordWriter, _value_kind, run_records_metadata
 from .persistence.postgres import (
     _pg_connect,
@@ -71,6 +72,18 @@ class Storage(Component):
     def _process(self, input: Result) -> Result:
         # Do persistence here
         return input
+
+    def _check_lux(self):
+        """Refuse a ``lux`` setting that cannot make the block LUX reads (``lux_spec_problems``), at
+        build rather than on the first result. Called by the storages that write RESULT rows."""
+        spec = self.settings.get("lux")
+        if spec is None:
+            return
+        problems = lux_spec_problems(spec)
+        if self.settings.get("fields"):
+            problems.append("lux needs RESULT rows: leave fields unset")
+        if problems:
+            raise ValueError(f"{self.id}: " + "; ".join(problems))
 
 
 class FileSystemStorage(Storage):
@@ -241,6 +254,11 @@ class JsonLinesStorage(Storage):
           carry the input it was derived from next to the value derived from it
         - input_source: component id whose result counts as the input for ``input``/``input_hash``
           (default: the component marked ``source: true``, else the result's immediate input)
+        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark every row as a result for
+          LUX (``chai.persistence.lux``): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
+          the subject being the value of the nearest ancestor result the ``subject`` component made
+          (as ``sources``), or that value's ``subject_key`` when it is a dict -- the record's URI.
+          Checked when the workflow is built
         - run_id: the ``workflow_run_id`` to record (default: the workflow's ``run_id``, fresh for
           each run); an id that is not a uuid is hashed into one
 
@@ -255,6 +273,7 @@ class JsonLinesStorage(Storage):
 
     def __init__(self, tree, workflow, parent=None):
         super().__init__(tree, workflow, parent)
+        self._check_lux()
         if "file" not in self.settings:
             self.settings["file"] = "results.jsonl"
         self.file_name = os.path.abspath(self.settings["file"])
@@ -314,6 +333,7 @@ class JsonLinesStorage(Storage):
             self.settings.get("sources", None),
             self.settings.get("input_source", None),
             run_id=_run_id_of(self),
+            lux=self.settings.get("lux"),
         )
 
     def _process(self, input: Result) -> Result:
@@ -401,6 +421,11 @@ class ParquetStorage(Storage):
           ``extra_data`` (with ``fields`` set: as a column of its own)
         - input_source: component id whose result counts as the input for ``input``/``input_hash``
           (default: the component marked ``source: true``, else the result's immediate input)
+        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark every row as a result for
+          LUX (``chai.persistence.lux``): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
+          the subject being the value of the nearest ancestor result the ``subject`` component made
+          (as ``sources``), or that value's ``subject_key`` when it is a dict -- the record's URI.
+          Checked when the workflow is built
         - run_columns (*fields only*): add the ``run_id`` and ``stored_at`` columns to every row
           (default true)
         - schema (*fields only*): ``{column: type}`` declaring the column types and their order, with
@@ -422,6 +447,7 @@ class ParquetStorage(Storage):
 
     def __init__(self, tree, workflow, parent=None):
         super().__init__(tree, workflow, parent)
+        self._check_lux()
         if "file" not in self.settings:
             self.settings["file"] = "results.parquet"
         self.file_template = os.path.abspath(self.settings["file"])
@@ -507,6 +533,7 @@ class ParquetStorage(Storage):
                     input_source=self.settings.get("input_source"),
                     run_id=self.primary.run_id,
                     constants=self.settings.get("constants"),
+                    lux=self.settings.get("lux"),
                 )
             )
         js = build_record(
@@ -640,6 +667,7 @@ class _ChaiTeaStorage(Storage):
 
     def __init__(self, tree, workflow, parent=None):
         super().__init__(tree, workflow, parent)
+        self._check_lux()
         self.tables = self.settings.get("tables") or None
         self.names = table_names(self.tables)
         self._lock = threading.Lock()
@@ -668,8 +696,11 @@ class _ChaiTeaStorage(Storage):
             result_row(
                 input,
                 run_id,
+                sources=self.settings.get("sources"),
                 input_source=self.settings.get("input_source"),
+                constants=self.settings.get("constants"),
                 with_hash=with_hash,
+                lux=self.settings.get("lux"),
             )
         ]
         for results in input.derivative_results.values():
@@ -739,6 +770,12 @@ class PostgresStorage(_ChaiTeaStorage):
           or the result's immediate input when nothing is marked)
         - hash_input: fill in ``input_hash`` (default true); false skips the digest, and any file
           read it would need
+        - sources / constants: as ``JsonLinesStorage``'s, recorded in the row's ``extra_data``
+        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark every row as a result for
+          LUX (``chai.persistence.lux``): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
+          the subject being the value of the nearest ancestor result the ``subject`` component made
+          (as ``sources``), or that value's ``subject_key`` when it is a dict -- the record's URI.
+          Checked when the workflow is built
     """
 
     dialect = "postgres"
@@ -820,6 +857,12 @@ class SqliteStorage(_ChaiTeaStorage):
           or the result's immediate input when nothing is marked)
         - hash_input: fill in ``input_hash`` (default true); false skips the digest, and any file
           read it would need
+        - sources / constants: as ``JsonLinesStorage``'s, recorded in the row's ``extra_data``
+        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark every row as a result for
+          LUX (``chai.persistence.lux``): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
+          the subject being the value of the nearest ancestor result the ``subject`` component made
+          (as ``sources``), or that value's ``subject_key`` when it is a dict -- the record's URI.
+          Checked when the workflow is built
     """
 
     dialect = "sqlite"

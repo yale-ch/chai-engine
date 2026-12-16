@@ -5,8 +5,10 @@ the ``PG*`` environment variables; ``store_postgres_rows`` upserts rows made els
 ``parquet_to_postgres``/``load_run_parquet`` bulk load a run's Parquet file.
 """
 
+import json
 import logging
 import os
+import uuid
 
 from .parquet import parquet_columns, parquet_run_records
 from .records import as_uuid
@@ -175,6 +177,7 @@ def save_postgres_correction(
     editor_user_id=None,
     params=None,
     tables=None,
+    extra_data=None,
     **overrides,
 ):
     """Record a correction of *result_id* in PostgreSQL as a new RESULT row pointing back at it.
@@ -182,8 +185,8 @@ def save_postgres_correction(
     The PostgreSQL counterpart of ``save_correction``: the original row is never touched, the
     correction is an entry of its own whose ``previous_id`` is the corrected row and whose metadata
     says who made it -- *agent* (the person or model, recorded as ``metadata['agent']``) plus anything
-    else in *metadata*. See ``correction_row``. Returns the new row's id, or ``None`` if *result_id*
-    is not in the table.
+    else in *metadata*. It keeps the original's ``extra_data``, *extra_data*'s keys put over it. See
+    ``correction_row``. Returns the new row's id, or ``None`` if *result_id* is not in the table.
     """
     names = table_names(tables)
     conn = _pg_connect(postgres_params(params, **overrides))
@@ -196,10 +199,51 @@ def save_postgres_correction(
             return None
         original = {column: (str(value) if column.endswith("id") and value is not None else value)
                     for column, value in zip(columns, found)}
-        row = correction_row(original, corrected_value, _correction_metadata(agent, metadata), process_id, editor_user_id)
+        row = correction_row(
+            original, corrected_value, _correction_metadata(agent, metadata), process_id, editor_user_id, extra_data
+        )
         write_rows(cursor, "postgres", names, {"RESULT": row})
         conn.commit()
         return row["id"]
+    finally:
+        conn.close()
+
+
+def save_postgres_annotation(
+    result_id,
+    flag=None,
+    comment=None,
+    user_id=None,
+    metadata=None,
+    params=None,
+    tables=None,
+    **overrides,
+):
+    """Annotate the stored result *result_id*: a row of the ANNOTATION table with *flag* (free text;
+    ``rejected`` is the one LUX acts on), *comment*, *metadata*, and the USER *user_id* when that row
+    exists. Returns the annotation's id, or ``None`` if *result_id* is not in the table.
+    """
+    names = table_names(tables)
+    conn = _pg_connect(postgres_params(params, **overrides))
+    try:
+        cursor = conn.cursor()
+        cursor.execute(f"SELECT 1 FROM {names['RESULT']} WHERE id = %s::uuid", (as_uuid(result_id),))
+        if cursor.fetchone() is None:
+            return None
+        user = as_uuid(user_id)
+        if user is not None:
+            cursor.execute(f"SELECT 1 FROM {names['USER']} WHERE id = %s::uuid", (user,))
+            if cursor.fetchone() is None:
+                user = None
+        annotation_id = str(uuid.uuid4())
+        cursor.execute(
+            f"INSERT INTO {names['ANNOTATION']} (id, target_result_id, user_id, flag, comment, metadata) "
+            f"VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s::jsonb)",
+            (annotation_id, as_uuid(result_id), user, flag, comment,
+             json.dumps(metadata) if metadata else None),
+        )
+        conn.commit()
+        return annotation_id
     finally:
         conn.close()
 

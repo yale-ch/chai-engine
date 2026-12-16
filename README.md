@@ -243,6 +243,18 @@ Every component accepts an error policy in `settings`:
   A correction is an entry of its own pointing back at the row it corrects,
   so originals are never overwritten and each correction carries the metadata
   of the agent — human or model — that made it.
+- **Results for LUX** — a storage's `lux` setting
+  (`{"task", "version", "subject", "subject_key"}`) marks its rows as results
+  for LUX, Yale's collections pipeline: `extra_data.lux` names the record each
+  is about (taken from the record row the workflow read, as `sources` does),
+  the task and its version. LUX reads them through one view, `lux_results`,
+  made with the schema; corrections keep the block, a correction with a null
+  value retracts an answer, and the annotation flag `rejected` drops one.
+  `scripts/lux_results.py` sets the view up on an older database, grants LUX's
+  user read access to it alone, summarises, dumps a task for LUX
+  (`lux artifact --read`), and rejects, retracts or corrects a result
+  (`chai.persistence.lux`). The contract is data-pipeline's
+  `docs/ai-artifacts.md`.
 - **Regions and spans are data, not pictures** — the engine records what was
   found and where, and a front end draws it. A `YoloSegmenter` region is a row
   whose `input_segment` is its bounding box; `TextSpanLocator` turns an
