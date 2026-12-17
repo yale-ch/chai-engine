@@ -771,8 +771,10 @@ class PostgresStorage(_ChaiTeaStorage):
         - hash_input: fill in ``input_hash`` (default true); false skips the digest, and any file
           read it would need
         - sources / constants: as ``JsonLinesStorage``'s, recorded in the row's ``extra_data``
-        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark every row as a result for
-          LUX (``chai.persistence.lux``): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
+        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark the row of each result it is
+          given as a result for LUX (``chai.persistence.lux``; its derivatives' rows are not marked:
+          they are not the answer, and their values have another shape than the task's version
+          promises): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
           the subject being the value of the nearest ancestor result the ``subject`` component made
           (as ``sources``), or that value's ``subject_key`` when it is a dict -- the record's URI.
           Checked when the workflow is built
@@ -858,8 +860,10 @@ class SqliteStorage(_ChaiTeaStorage):
         - hash_input: fill in ``input_hash`` (default true); false skips the digest, and any file
           read it would need
         - sources / constants: as ``JsonLinesStorage``'s, recorded in the row's ``extra_data``
-        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark every row as a result for
-          LUX (``chai.persistence.lux``): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
+        - lux: ``{"task", "version", "subject", "subject_key"}`` -- mark the row of each result it is
+          given as a result for LUX (``chai.persistence.lux``; its derivatives' rows are not marked:
+          they are not the answer, and their values have another shape than the task's version
+          promises): its ``extra_data.lux`` is ``{"subject", "task", "version"}``,
           the subject being the value of the nearest ancestor result the ``subject`` component made
           (as ``sources``), or that value's ``subject_key`` when it is a dict -- the record's URI.
           Checked when the workflow is built

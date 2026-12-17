@@ -24,6 +24,7 @@ from chai.persistence import (
     save_correction,
     save_postgres_annotation,
 )
+from chai.persistence.lux import lux_subject
 from chai.persistence.postgres import _pg_connect, postgres_params
 from chai.result import ItemResult
 from chai.storage import PostgresStorage
@@ -61,6 +62,19 @@ class TestLuxSpec(unittest.TestCase):
         self.assertTrue(any(p.startswith("lux.subject:") for p in problems))
         self.assertEqual(lux_spec_problems([]), ["lux must be a dict of task, version, subject, subject_key, not []"])
         self.assertTrue(lux_spec_problems({**SPEC, "version": True}))
+        # the view casts the version to PostgreSQL's int: one beyond it would break every read
+        self.assertEqual(lux_spec_problems({**SPEC, "version": 2**31 - 1}), [])
+        self.assertTrue(lux_spec_problems({**SPEC, "version": 202612171200}))
+
+    def test_a_subject_that_is_not_one_value_is_no_subject(self):
+        wf, rows, model = workflow()
+        spec = {"task": "links", "version": 1, "subject": "rows"}
+        self.assertIsNone(lux_subject(answer(rows, model, SH + "sh1", {}), spec))
+        self.assertEqual(lux_subject(answer(rows, model, SH + "sh1", {}), SPEC), SH + "sh1")
+        as_list = ItemResult([SH + "sh1"], processor=rows)
+        self.assertIsNone(lux_subject(ItemResult({}, processor=model, input=as_list), spec))
+        as_text = ItemResult(SH + "sh1", processor=rows)
+        self.assertEqual(lux_subject(ItemResult({}, processor=model, input=as_text), spec), SH + "sh1")
 
     def test_a_storage_refuses_a_bad_spec_when_the_workflow_is_built(self):
         wf, _, _ = workflow()
@@ -183,6 +197,21 @@ class TestLuxPostgres(_ThrowawayDatabase):
         self.assertIsNone(reject_lux_result(missing, **self.lux()))
         self.assertIsNone(retract_lux_result(missing, **self.lux()))
         self.assertIsNone(correct_lux_result(missing, {}, subject=SH + "x", **self.lux()))
+        # an id that is not a uuid is looked up as the other helpers look it up, and is not there
+        self.assertIsNone(correct_lux_result("sh1-typo", {}, subject=SH + "x", **self.lux()))
+
+    def test_a_new_subject_for_a_result_not_for_lux_is_refused(self):
+        plain = self.wf._make_step(
+            {"type": "storage.PostgresStorage",
+             "settings": {"tables": self.tables, "database": self.params["dbname"]}}, self.wf)
+        res = ItemResult("not for LUX", processor=self.model)
+        try:
+            plain.process(res)
+        finally:
+            plain.close()
+        with self.assertRaisesRegex(ValueError, "no lux block"):
+            correct_lux_result(res.id, "still not", subject=SH + "x", **self.lux())
+        self.assertEqual(lux_summary(**self.lux()), [])
 
     def test_an_annotation_with_an_unknown_user_is_kept_without_one(self):
         a = self.store(SH + "sh1", {"class": "Place", "was": "Type"})

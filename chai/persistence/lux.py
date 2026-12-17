@@ -29,10 +29,13 @@ import re
 
 from .postgres import _pg_connect, postgres_params, save_postgres_annotation, save_postgres_correction
 from .provenance import source_value
+from .records import as_uuid
 from .schema import LUX_REJECTED as REJECTED, identifier, lux_statements, lux_view_name, table_names  # noqa: F401
 
 TASK_PATTERN = re.compile(r"^[a-z0-9_]+$")
 SPEC_KEYS = ("task", "version", "subject", "subject_key")
+# The view casts the version to PostgreSQL's int: one row beyond it would break every read of the view.
+MAX_VERSION = 2**31 - 1
 
 
 # --- the lux block (C2) -------------------------------------------------------------------------
@@ -50,8 +53,9 @@ def lux_spec_problems(spec):
     if not isinstance(task, str) or not TASK_PATTERN.match(task):
         problems.append(f"lux.task {task!r}: a name agreed with LUX, lower case [a-z0-9_]")
     version = spec.get("version")
-    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        problems.append(f"lux.version {version!r}: a whole number from 1, raised when the value's shape changes")
+    if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= MAX_VERSION:
+        problems.append(f"lux.version {version!r}: a whole number from 1 to {MAX_VERSION}, raised when the "
+                        "value's shape changes")
     if not isinstance(spec.get("subject"), str) or not spec.get("subject"):
         problems.append("lux.subject: the id of the component whose result holds the record's URI")
     if "subject_key" in spec and not (isinstance(spec["subject_key"], str) and spec["subject_key"]):
@@ -61,12 +65,13 @@ def lux_spec_problems(spec):
 
 def lux_subject(result, spec):
     """The record URI *result* is about: the value of the nearest ancestor result the ``subject``
-    component made, or its ``subject_key`` when that value is a dict. ``None`` when there is none."""
+    component made, or its ``subject_key`` when that value is a dict. ``None`` when there is none, or
+    when what is found is not a single value (a dict with no ``subject_key``, a list): no URI."""
     value = source_value(result, spec["subject"])
     key = spec.get("subject_key")
     if key is not None:
         value = value.get(key) if isinstance(value, dict) else None
-    if value is None:
+    if value is None or isinstance(value, (dict, list, tuple, set)):
         return None
     return str(value).strip() or None
 
@@ -189,12 +194,16 @@ def retract_lux_result(result_id, agent=None, metadata=None, params=None, tables
 def correct_lux_result(result_id, value, agent=None, subject=None, metadata=None, params=None, tables=None,
                        **overrides):
     """Replace *result_id* with *value*: a correction row with the original's ``lux`` block, or with
-    *subject* when the answer was about another record. Returns the new row's id, or ``None``."""
+    *subject* when the answer was about another record. Returns the new row's id, or ``None`` when
+    there is no such result; a *subject* for a result that is not one for LUX (no ``lux`` block, so
+    no task or version to keep) raises ``ValueError``."""
     extra = None
     if subject is not None:
         extra = {"lux": _original_lux(result_id, params, tables, overrides)}
         if extra["lux"] is None:
             return None
+        if not extra["lux"]:
+            raise ValueError(f"result {result_id} is not a result for LUX: it has no lux block to keep")
         extra["lux"]["subject"] = subject
     return save_postgres_correction(
         result_id, value, agent=agent, metadata=metadata, params=params, tables=tables,
@@ -207,7 +216,7 @@ def _original_lux(result_id, params, tables, overrides):
     conn = _pg_connect(postgres_params(params, **overrides))
     try:
         cursor = conn.cursor()
-        cursor.execute(f"SELECT extra_data FROM {results} WHERE id = %s::uuid", (str(result_id),))
+        cursor.execute(f"SELECT extra_data FROM {results} WHERE id = %s::uuid", (as_uuid(result_id),))
         found = cursor.fetchone()
     finally:
         conn.close()

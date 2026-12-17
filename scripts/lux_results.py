@@ -82,7 +82,11 @@ def main(argv=None):
                 value = json.loads(args.value)
             except ValueError as e:
                 parser.error(f"value is not JSON: {e}")
-            new = lux.correct_lux_result(args.id, value, agent=args.agent, subject=args.subject, params=params)
+            try:
+                new = lux.correct_lux_result(args.id, value, agent=args.agent, subject=args.subject, params=params)
+            except ValueError as e:
+                print(e, file=sys.stderr)
+                return 1
         if new is None:
             print(f"no result {args.id} in {where}", file=sys.stderr)
             return 1
