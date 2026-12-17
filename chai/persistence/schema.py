@@ -262,6 +262,8 @@ def table_names(tables=None):
 # LUX (data-pipeline's docs/ai-artifacts.md, C1): one view over the RESULT and ANNOTATION tables,
 # its rows those whose extra_data has a ``lux`` block, and an index on the block's task. The view is
 # named for the RESULT table (``lux_results`` for ``results``); the flag LUX acts on is ``rejected``.
+# A row is ``superseded`` only by a correction that stands -- successful, itself for LUX, and not
+# rejected -- so when a correction fails or is rejected, the original is the answer again.
 LUX_REJECTED = "rejected"
 
 
@@ -288,7 +290,10 @@ SELECT r.id,
        r.created,
        (SELECT max(a.md_timestamp) FROM {annotations} a
          WHERE a.target_result_id = r.id AND a.flag = '{LUX_REJECTED}') AS rejected_at,
-       EXISTS (SELECT 1 FROM {results} c WHERE c.previous_id = r.id) AS superseded
+       EXISTS (SELECT 1 FROM {results} c
+                WHERE c.previous_id = r.id AND c.was_successful AND c.extra_data ? 'lux'
+                  AND NOT EXISTS (SELECT 1 FROM {annotations} ca
+                                  WHERE ca.target_result_id = c.id AND ca.flag = '{LUX_REJECTED}')) AS superseded
 FROM {results} r
 WHERE r.extra_data ? 'lux'""",
     ]

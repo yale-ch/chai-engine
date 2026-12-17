@@ -15,7 +15,9 @@ chai is small:
 * **C4, replacing is a new row:** a correction keeps the original's ``extra_data`` (``correction_row``),
   so its ``lux`` block, unless one is given (an answer about the wrong record names the right one);
   a retraction is a correction whose value is null (``retract_lux_result``).
-* **C5, rejection is the annotation flag ``rejected``** (``reject_lux_result``).
+* **C5, rejection is the annotation flag ``rejected``** (``reject_lux_result``). Only a correction
+  that stands -- successful, for LUX, not rejected -- supersedes what it corrects: when a correction
+  fails or is rejected, the original is the answer again.
 * **Decided item 9, the frozen final dump:** ``dump_lux_results`` writes a task's rows as LUX's
   ``lux artifact --type NAME --read FILE`` reads them.
 

@@ -200,6 +200,32 @@ class TestLuxPostgres(_ThrowawayDatabase):
         # an id that is not a uuid is looked up as the other helpers look it up, and is not there
         self.assertIsNone(correct_lux_result("sh1-typo", {}, subject=SH + "x", **self.lux()))
 
+    def test_a_rejected_or_failed_correction_gives_the_original_back(self):
+        a = self.store(SH + "sh1", {"class": "Place", "was": "Type"})
+        b = self.store(SH + "sh2", {"class": "Place", "was": "Type"})
+        bad = correct_lux_result(a, {"class": "Group", "was": "Type"}, agent="a model", **self.lux())
+        failed = correct_lux_result(b, {"class": "Group", "was": "Type"}, agent="a model", **self.lux())
+        self.assertTrue(self.view_rows()[a][5])
+        reject_lux_result(bad, comment="wrong", **self.lux())
+        conn = _pg_connect(self.params)
+        try:
+            conn.cursor().execute(
+                f"UPDATE {self.tables['RESULT']} SET was_successful = false WHERE id = %s::uuid", (failed,))
+            conn.commit()
+        finally:
+            conn.close()
+        rows = self.view_rows()
+        self.assertFalse(rows[a][5])
+        self.assertFalse(rows[b][5])
+        self.assertEqual(
+            lux_summary(**self.lux()),
+            [{"task": "class_override", "version": 1, "rows": 4, "current": 2, "superseded": 0, "rejected": 1,
+              "failed": 1, "retracted": 0, "no_subject": 0}],
+        )
+        # a later correction that stands supersedes the original again
+        correct_lux_result(a, {"class": "Concept", "was": "Type"}, agent="a curator", **self.lux())
+        self.assertTrue(self.view_rows()[a][5])
+
     def test_a_new_subject_for_a_result_not_for_lux_is_refused(self):
         plain = self.wf._make_step(
             {"type": "storage.PostgresStorage",
