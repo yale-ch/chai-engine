@@ -158,7 +158,8 @@ def get_result(database, result_id, with_corrections=True):
 
 
 def save_correction(
-    database, result_id, corrected_value, agent=None, metadata=None, process_id=None, editor_user_id=None
+    database, result_id, corrected_value, agent=None, metadata=None, process_id=None, editor_user_id=None,
+    extra_data=None,
 ):
     """Record a correction of *result_id* as a new RESULT row pointing back at it; returns the new row's id.
 
@@ -171,7 +172,9 @@ def save_correction(
     original = get_result(database, result_id, with_corrections=False)
     if original is None:
         return None
-    row = correction_row(original, corrected_value, _correction_metadata(agent, metadata), process_id, editor_user_id)
+    row = correction_row(
+        original, corrected_value, _correction_metadata(agent, metadata), process_id, editor_user_id, extra_data
+    )
     store_rows(database, {"RESULT": row})
     return row["id"]
 

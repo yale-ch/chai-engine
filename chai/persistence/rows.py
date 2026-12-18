@@ -75,7 +75,7 @@ def parquet_result_row(row):
 
 
 def result_row(
-    result: Result, run_id=None, sources=None, input_source=None, constants=None, with_hash=True
+    result: Result, run_id=None, sources=None, input_source=None, constants=None, with_hash=True, lux=None
 ):
     """*result* as a row of the CHAI-TEA RESULT table: exactly its columns, in its order.
 
@@ -90,7 +90,8 @@ def result_row(
     ``Result`` holds itself -- ``was_successful``, ``editor_user_id``, ``created``, ``modified`` --
     are taken from it. *sources* and *constants* -- which would otherwise be extra columns -- are
     recorded in ``extra_data`` under their keys. *with_hash* false leaves ``input_hash`` null, and
-    skips any file read the digest would need.
+    skips any file read the digest would need. *lux*, a storage's ``lux`` setting, adds the block LUX
+    reads its results by (``extra_data.lux``: ``chai.persistence.lux.lux_block``).
     """
     whole = result_to_json(result)
     metadata = whole.get("metadata") or {}
@@ -106,6 +107,10 @@ def result_row(
         extra[key] = _json_safe(source_value(result, cid))
     for key, value in (constants or {}).items():
         extra[key] = _json_safe(value)
+    if lux:
+        from .lux import lux_block
+
+        extra["lux"] = lux_block(result, lux)
     duration = metadata.get("duration")
     created = getattr(result, "created", None) or now()
     return {
@@ -143,7 +148,7 @@ def recorded_cost(metadata):
 
 
 def build_record(
-    result: Result, fields=None, sources=None, input_source=None, run_id=None, constants=None
+    result: Result, fields=None, sources=None, input_source=None, run_id=None, constants=None, lux=None
 ):
     """The flat, JSON-safe record for *result*: a CHAI-TEA RESULT row, or the selected fields.
 
@@ -151,7 +156,7 @@ def build_record(
     ``ParquetStorage``) so a run can be streamed to JSON-Lines or packed into Parquet with the same
     columns. With no *fields* -- the default, and what a workflow's output should be -- the record is
     ``result_row``: exactly the columns of the CHAI-TEA RESULT table, with *sources* and *constants*
-    kept in its ``extra_data``. *fields* instead selects keys of the ``result_to_json``
+    kept in its ``extra_data``, and *lux* its ``lux`` block. *fields* instead selects keys of the ``result_to_json``
     representation -- a list to keep them as they are, a ``{key: name}`` dict to keep and rename
     them -- for a record meant for something other than the CHAI-TEA database.
 
@@ -168,7 +173,7 @@ def build_record(
     result that component produced (see ``source_value``).
     """
     if not fields:
-        return result_row(result, run_id, sources, input_source, constants)
+        return result_row(result, run_id, sources, input_source, constants, lux=lux)
     whole = result_to_json(result)
     js = whole
     if fields:
@@ -196,16 +201,22 @@ def build_record(
     return js
 
 
-def correction_row(original, corrected_value, metadata=None, process_id=None, editor_user_id=None):
+def correction_row(original, corrected_value, metadata=None, process_id=None, editor_user_id=None, extra_data=None):
     """A RESULT row correcting the stored row *original*: a new entry pointing back at it.
 
     The correction belongs to the same run and was made from the same input (``input``,
-    ``input_hash``, ``input_segment``, ``input_sequence`` are the original's), its ``value`` is what
-    the original should have said, its ``previous_id`` is the original and its ``metadata`` says who
-    made it. *process_id* names the component that made it, if one did; *editor_user_id* the USER who
-    did, if a person did (it is stored only if that USER row exists).
+    ``input_hash``, ``input_segment``, ``input_sequence`` are the original's, and so is its
+    ``extra_data`` -- what a storage's ``sources``, ``constants`` and ``lux`` recorded -- with the keys
+    of *extra_data* put over it), its ``value`` is what the original should have said, its
+    ``previous_id`` is the original and its ``metadata`` says who made it. *process_id* names the
+    component that made it, if one did; *editor_user_id* the USER who did, if a person did (it is
+    stored only if that USER row exists).
     """
     stamp = now()
+    extra = original.get("extra_data") or {}
+    if isinstance(extra, str):  # SQLite keeps JSON as text
+        extra = json.loads(extra)
+    extra = {**extra, **(extra_data or {})}
     row = {
         "id": str(uuid.uuid4()),
         "workflow_run_id": original["workflow_run_id"],
@@ -217,7 +228,7 @@ def correction_row(original, corrected_value, metadata=None, process_id=None, ed
         "was_successful": True,
         "value": _json_safe(corrected_value),
         "metadata": _json_safe(metadata) if metadata else None,
-        "extra_data": None,
+        "extra_data": _json_safe(extra) if extra else None,
         "previous_id": original["id"],
         "editor_user_id": as_uuid(editor_user_id),
         "md_cost": None,

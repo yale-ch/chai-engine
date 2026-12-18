@@ -243,4 +243,35 @@ BEGIN
 END;
 $$;
 
+
+-- ---------------------------------------------------------------------------
+-- LUX (Yale's collections pipeline) reads chai's results for it through one
+-- view, under the contract in data-pipeline's docs/ai-artifacts.md (C1): the
+-- rows whose extra_data has a "lux" block, with whether each was replaced or
+-- rejected. A row is replaced (superseded) only by a correction that stands:
+-- successful, itself for LUX and not rejected; when the correction fails or is
+-- rejected, the original is the answer again. An index on the block's task keeps LUX's queries off a full scan.
+-- Grant LUX's user SELECT on the view alone (scripts/lux_results.py grant).
+-- ---------------------------------------------------------------------------
+
+CREATE INDEX IF NOT EXISTS idx_results_lux_task ON results ((extra_data->'lux'->>'task'));
+
+CREATE OR REPLACE VIEW lux_results AS
+SELECT r.id,
+       r.extra_data->'lux'->>'subject'          AS subject,
+       r.extra_data->'lux'->>'task'             AS task,
+       (r.extra_data->'lux'->>'version')::int   AS version,
+       r.value,
+       r.was_successful,
+       r.previous_id,
+       r.created,
+       (SELECT max(a.md_timestamp) FROM annotations a
+         WHERE a.target_result_id = r.id AND a.flag = 'rejected') AS rejected_at,
+       EXISTS (SELECT 1 FROM results c
+                WHERE c.previous_id = r.id AND c.was_successful AND c.extra_data ? 'lux'
+                  AND NOT EXISTS (SELECT 1 FROM annotations ca
+                                  WHERE ca.target_result_id = c.id AND ca.flag = 'rejected')) AS superseded
+FROM results r
+WHERE r.extra_data ? 'lux';
+
 COMMIT;

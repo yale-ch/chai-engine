@@ -259,6 +259,46 @@ def table_names(tables=None):
     return {entity: identifier(name) for entity, name in names.items()}
 
 
+# LUX (data-pipeline's docs/ai-artifacts.md, C1): one view over the RESULT and ANNOTATION tables,
+# its rows those whose extra_data has a ``lux`` block, and an index on the block's task. The view is
+# named for the RESULT table (``lux_results`` for ``results``); the flag LUX acts on is ``rejected``.
+# A row is ``superseded`` only by a correction that stands -- successful, itself for LUX, and not
+# rejected -- so when a correction fails or is rejected, the original is the answer again.
+LUX_REJECTED = "rejected"
+
+
+def lux_view_name(tables=None):
+    """The view over a RESULT table: ``lux_results`` for the default ``results``."""
+    return identifier(f"lux_{table_names(tables)['RESULT']}")
+
+
+def lux_statements(tables=None):
+    """The task index and the ``lux_results`` view, idempotent: run them again at will."""
+    names = table_names(tables)
+    results, annotations = names["RESULT"], names["ANNOTATION"]
+    view = lux_view_name(tables)
+    return [
+        f"CREATE INDEX IF NOT EXISTS idx_{results}_lux_task ON {results} ((extra_data->'lux'->>'task'))",
+        f"""CREATE OR REPLACE VIEW {view} AS
+SELECT r.id,
+       r.extra_data->'lux'->>'subject'          AS subject,
+       r.extra_data->'lux'->>'task'             AS task,
+       (r.extra_data->'lux'->>'version')::int   AS version,
+       r.value,
+       r.was_successful,
+       r.previous_id,
+       r.created,
+       (SELECT max(a.md_timestamp) FROM {annotations} a
+         WHERE a.target_result_id = r.id AND a.flag = '{LUX_REJECTED}') AS rejected_at,
+       EXISTS (SELECT 1 FROM {results} c
+                WHERE c.previous_id = r.id AND c.was_successful AND c.extra_data ? 'lux'
+                  AND NOT EXISTS (SELECT 1 FROM {annotations} ca
+                                  WHERE ca.target_result_id = c.id AND ca.flag = '{LUX_REJECTED}')) AS superseded
+FROM {results} r
+WHERE r.extra_data ? 'lux'""",
+    ]
+
+
 def schema_statements(tables=None, drop_existing=False):
     """Every statement needed to build the schema, in the order it has to run.
 
@@ -285,6 +325,7 @@ def schema_statements(tables=None, drop_existing=False):
             f"CREATE TRIGGER trg_{table}_modified BEFORE UPDATE ON {table} "
             f"FOR EACH ROW EXECUTE FUNCTION chai_tea_set_modified()"
         )
+    statements.extend(lux_statements(tables))
     return statements
 
 

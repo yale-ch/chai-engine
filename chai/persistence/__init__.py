@@ -11,6 +11,7 @@ What the ``chai.storage`` components write, and how -- with no components here:
 * ``parquet`` -- ``ParquetRecordWriter``, ``jsonl_to_parquet`` and reading a Parquet file back
 * ``sql`` -- ``write_rows``, the upsert writer for both databases
 * ``sqlite`` / ``postgres`` -- each database: its tables, writing rows, loading files, corrections
+* ``lux`` -- results for LUX: the ``lux`` block, the ``lux_results`` view, dumps, rejections
 * ``bundle`` -- moving rows between PostgreSQL databases as a bundle of Parquet files
 * ``legacy`` -- reshaping files stored before the storages wrote RESULT rows
 * ``vectors`` -- ``VectorStore``, embeddings in SQLite
@@ -38,8 +39,23 @@ from .postgres import (  # noqa: F401
     load_run_parquet,
     parquet_to_postgres,
     postgres_params,
+    save_postgres_annotation,
     save_postgres_correction,
     store_postgres_rows,
+)
+from .lux import (  # noqa: F401
+    correct_lux_result,
+    dump_lux_results,
+    ensure_lux_view,
+    grant_lux_reader,
+    lux_block,
+    lux_reader_statements,
+    lux_spec_problems,
+    lux_statements,
+    lux_summary,
+    lux_view_name,
+    reject_lux_result,
+    retract_lux_result,
 )
 from .provenance import (  # noqa: F401
     content_md5,
